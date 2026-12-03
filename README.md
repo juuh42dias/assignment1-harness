@@ -47,7 +47,7 @@ handout if you are studying the assignment.
 4. Run the deterministic tests:
 
    ```sh
-   for test in test/test_*_test.rb; do ruby -Ilib -Itest "$test" || exit 1; done
+   ruby -Ilib -Itest test/run_all.rb
    ```
 
    Each test file can also be run on its own:
@@ -62,7 +62,9 @@ The Ruby test suite under `test/` is deterministic and makes no model calls.
 Where the implementation needs a model, the tests pass a `ScriptedLM`, which
 replays fixed replies. The current suite covers the tool protocol, tool
 registry, agent loop, compaction, terminal sandbox, guardrails, interactive
-behavior, memory, the Cardinal toolset, and the provided fixture tools.
+behavior, memory, the Cardinal toolset, the provided fixture tools, BM25,
+document search and reading, priority, daily digest, email QA, and the
+scripted simulated-user evaluation.
 
 This personal port does **not** include the official Python live-test suite
 or grading harness. Live model behavior can be explored with `chat.rb`,

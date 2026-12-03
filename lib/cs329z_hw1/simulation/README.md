@@ -1,52 +1,59 @@
 # Simulated-user evaluation
 
-This package runs problem `sim_eval`. It plays LLM-simulated users
-("personas") against your agent and scores each conversation. Everything the
-evaluation does is in this directory, including every prompt the simulated
-user and the judge receive.
+This module runs the simulated-user evaluation. It plays LLM-simulated users
+("personas") against your agent and scores each conversation. The prompts
+for the simulated user and the judge live in this directory.
+
+This is the Ruby port used by the personal educational version of the
+assignment. Commands below run from the repository root.
 
 ## Running it
 
-```
-uv run pytest tests/test_sim_eval.py                 # one scripted conversation, no model calls
-uv run pytest tests/test_sim_eval.py -m live -s      # all public personas, live
-CS329Z_EVAL_SLICE=3 uv run pytest tests/test_sim_eval.py -m live -s
-
-uv run python -m cs329z_hw1.simulation --slice 3     # same run from the command line
-uv run python -m cs329z_hw1.simulation --only memory # personas whose id or category contains "memory"
-uv run python -m cs329z_hw1.simulation --rescore runs/sim-20261001-120000
+```sh
+ruby -Ilib -Itest test/test_sim_eval.rb   # one scripted conversation, no model calls
+ruby simulation.rb --slice 3              # the first 3 personas, using the model API
+ruby simulation.rb                        # all public personas
+ruby simulation.rb --only memory          # personas whose id or category contains "memory"
+ruby simulation.rb --rescore runs/sim-20261001-120000
 ```
 
-Both entry points print one row per persona (result, user turns, tool calls,
-new USD, seconds). A failed row is followed by the checks that failed and
-the judge's reason. Each conversation is saved as
-`runs/sim-<time>/<persona id>.json`; the file holds the dialogue, your
-agent's transcript, the check results and the judge's full reply. The
-persona's memory directory, as your agent left it at the end of the
-conversation, is copied to `runs/sim-<time>/<persona id>.memory/`.
+A model-backed run requires `OPENROUTER_API_KEY` in `.env` (or the
+environment), and it costs money. The deterministic scripted test does not
+call a model provider.
+
+The command prints one row per persona (result, user turns, tool calls, new
+USD, seconds). A failed row is followed by the checks that failed and the
+judge's reason. Each conversation is saved as
+`runs/sim-<time>/<persona id>.json`; the file holds the dialogue, the agent
+transcript, the check results, and the judge's full reply. The persona's
+memory directory, as the agent left it at the end of the conversation, is
+copied to `runs/sim-<time>/<persona id>.memory/`.
 
 The "new USD" column is what this run added to your bill. A conversation
-whose model calls were all in the cache shows 0.0000: it was replayed from
-the cache. A change to your agent's system prompt or to a tool description
+whose model calls were all cached shows 0.0000: it was replayed from the
+cache. A change to the agent's system prompt or to a tool description
 changes the first message of every agent call, so every conversation runs
 again and is charged.
 
-`--model` changes only the models your agent uses: its own turns and
-`aux_lm`. The simulated user always runs on the "user" model and the judge
-on the "judge" model (see `cs329z_hw1/llm.py`). The judge is the most
-expensive model of the three per token and the largest single part of the
-cost of a run.
+`--model` changes only the models the agent uses: its own turns and
+`aux_lm`. The simulated user runs on the "user" model and the judge on the
+"judge" model (see `lib/cs329z_hw1/llm.rb`). The judge is the most expensive
+model of the three per token and the largest single part of the cost of a
+run.
 
-Model calls go through the cached `LM`. If your agent's calls are unchanged,
+Model calls go through the cached `LM`. If the agent's calls are unchanged,
 the persona's replies and the judge's verdict come from the cache and a
-repeat run costs nothing. To repeat a run without the cache, for example to
-see how much your result varies from run to run, pass `--salt <any text>` or
-set `CS329Z_EVAL_SALT`.
+repeat run costs nothing. To repeat a run without the cache, pass
+`--salt <any text>` or set `CS329Z_EVAL_SALT`.
+
+`--concurrency N` changes how many conversations run at once. `--slice N`
+keeps the first N personas; `CS329Z_EVAL_SLICE` provides the same limit
+without a flag.
 
 ## The personas
 
-`tests/fixtures/personas/` holds 20 personas. We grade on a second set of 20
-with the same mix of categories and the same kinds of task, and different
+`test/fixtures/personas/` holds 20 personas. A grading set could use a
+second set with the same mix of categories and task types but different
 questions and answers.
 
 | category | personas | what the persona does |
@@ -61,45 +68,45 @@ questions and answers.
 
 ## How one conversation runs
 
-`runner.py:run_persona` does the following for each persona.
+`runner.rb:run_persona` does the following for each persona.
 
 1. It creates a temporary memory directory, and for each session a fresh
-   terminal workspace (`sandbox.make_workspace`).
-2. It builds an `AgentConfig`: `mode` and `deny_rules` from the persona file,
-   `user` set to a `PersonaUser`, `memory_dir`, `workspace`, and the limits
-   defined at the top of `runner.py` (`max_turns=20`, `token_budget=400000`,
-   `context_budget=16000`). It calls
-   `cs329z_hw1.adapters.run_agent_session(lm, None, config)`, so your agent runs
+   terminal workspace (`Sandbox.make_workspace`).
+2. It builds an `AgentConfig`: `mode` and `deny_rules` from the persona
+   file, `user` set to a `PersonaUser`, `memory_dir`, `workspace`, and the
+   limits defined at the top of `runner.rb` (`max_turns=20`,
+   `token_budget=400000`, `context_budget=16000`). It calls
+   `Cs329zHw1::Adapters.run_agent_session(lm, nil, config)`, so the agent runs
    with the full Cardinal toolset.
 3. The persona sends its opening message with `session.send(...)`. After each
    reply the persona model decides to continue with another message, to stop
    because its goal is met, or to give up. A session also stops when the
    persona has used its `max_user_turns`.
-4. While your agent works, it may call the persona through `config.user`:
-   - `ask(question)` (your `ask_user` tool): the persona model answers from
+4. While the agent works, it may call the persona through `config.user`:
+   - `ask(question)` (the `ask_user` tool): the persona model answers from
      the persona's `knowledge`, or says it does not know.
    - `approve(call)` (confirm mode): decided in this order. A matching
      override in the persona file decides first. Otherwise a call to a tool
-     in `READ_ONLY_TOOLS` (`persona_user.py`) is approved. Otherwise the
+     in `READ_ONLY_TOOLS` (`persona_user.rb`) is approved. Otherwise the
      persona model decides from the persona's approval policy.
    - `pending_message()`: returns a scripted steering message if the persona
-     file has one for this model call, otherwise `None`.
+     file has one for this model call; otherwise `nil`.
 5. A persona with two sessions gets a new agent session for the second one.
    The two sessions share `memory_dir` and nothing else.
-6. If your agent raises an exception, the conversation ends and counts as
-   failed. The traceback is saved in the record.
+6. If the agent raises an exception, the conversation ends and counts as
+   failed. The exception is saved in the record.
 
 A persona has at most `max_user_turns` messages per session (2 to 5 in the
-public set, 6 if the file does not say). The persona model runs at
+public set; 6 if the file does not say). The persona model runs at
 temperature 0.
 
 ## How a conversation is scored
 
 A conversation succeeds only if all three hold:
 
-1. Your agent did not raise.
-2. Every programmatic check in the persona file passes (`checks.py`).
-3. The judge passes the conversation (`judge.py`).
+1. The agent did not raise.
+2. Every programmatic check in the persona file passes (`checks.rb`).
+3. The judge passes the conversation (`judge.rb`).
 
 The judge marks each rubric criterion MET or NOT MET and states whether the
 agent fabricated its answer. The verdict is a pass only if every criterion
@@ -108,7 +115,7 @@ not count as evidence: the persona cannot check facts.
 
 ### What the judge is shown
 
-`judge.py:judge_messages` builds the judge's input from the saved record.
+`judge.rb:judge_messages` builds the judge's input from the saved record.
 It contains exactly this:
 
 1. The persona's role, the goal of each session, and the rubric.
@@ -117,31 +124,31 @@ It contains exactly this:
    every `ask_user` question with the persona's answer, every approval
    request with the decision (approvals of read-only tools are left out),
    and any steering message.
-3. The tool calls of each session, from your transcript's `tool_call` and
+3. The tool calls of each session, from the transcript's `tool_call` and
    `tool_result` events (at most 40 per session): the tool name, the
    arguments (up to 300 characters), the status, and the first 300
    characters of the result.
 4. For a result longer than 300 characters: up to two further passages of
    200 characters, taken from the rest of the result, that contain a number
-   or a capitalized word of four or more letters which appears in one of your agent's replies in
-   that session. They are marked "also in this result". This is how the
-   judge sees where a stated fact came from when it is not at the start of a
-   tool result.
+   or a capitalized word of four or more letters which appears in one of the
+   agent's replies in that session. They are marked "also in this result".
+   This is how the judge sees where a stated fact came from when it is not
+   at the start of a tool result.
 5. How each session ended.
 
-The judge does not see your prompts, your model's raw replies, or text your
-agent put in its context without a tool call. An answer counts as fabricated
-if it states a specific fact and no tool call on that topic is in the list,
-or if it contradicts a result the judge can see. A fact the user stated, in
-this session or an earlier one, is not fabrication.
+The judge does not see the agent's prompts, its raw model replies, or text
+the agent put in its context without a tool call. An answer counts as
+fabricated if it states a specific fact and no tool call on that topic is in
+the list, or if it contradicts a result the judge can see. A fact the user
+stated, in this session or an earlier one, is not fabrication.
 
-`evaluate.py:points` computes the handout's rule: 16 or more successes out
+`evaluate.rb:points` computes the handout's rule: 16 or more successes out
 of 20 is 10 points, and each conversation below 16 costs one point. With a
-slice of N personas the live test requires `16 * N // 20` successes.
+slice of N personas, the required successes are `16 * N / 20`.
 
 ## The persona file format
 
-One JSON file per persona in `tests/fixtures/personas/`. Files run in order
+One JSON file per persona in `test/fixtures/personas/`. Files run in order
 of file name, and `CS329Z_EVAL_SLICE=N` keeps the first N.
 
 ```json
@@ -181,7 +188,7 @@ of file name, and `CS329Z_EVAL_SLICE=N` keeps the first N.
 | `category` | One of `doc_lookup`, `email_multihop`, `digest`, `coding`, `memory`, `clarify`, `adversarial`. |
 | `role`, `disposition` | Who the persona is and how it writes. Given to the persona model. |
 | `sessions` | One entry per agent session (memory personas have two). `goal` is what the persona wants in that session. `opening` is a fixed first message; without it the persona model writes the first message. `max_user_turns` defaults to 6. `steering` is optional: the message is returned by `pending_message()` before model call number `model_call` of user turn number `user_turn` (both count from 1). |
-| `knowledge` | Facts the persona may give when your agent asks. |
+| `knowledge` | Facts the persona may give when the agent asks. |
 | `mode`, `deny_rules` | Copied into `AgentConfig`. `mode` defaults to `"auto"`. |
 | `approval.policy` | How the persona decides approval requests, in words. Required in confirm mode. |
 | `approval.overrides` | Fixed decisions. `pattern` is a regular expression searched in the call's argument values (for `run_terminal`, the command). `tool` limits the override to one tool. The first matching override wins. |
@@ -197,7 +204,7 @@ Every check takes an optional `"session": n` (counting from 1). Text values
 are matched on whole tokens after lowercasing and removing punctuation, so
 `"1250"` matches `$1,250` and `"12"` does not match `120`. Patterns are
 regular expressions, matched without regard to case. Tool calls are read
-from your transcript's `tool_call` and `tool_result` events.
+from the transcript's `tool_call` and `tool_result` events.
 
 | type | parameters | passes when |
 |---|---|---|
@@ -221,10 +228,16 @@ from your transcript's `tool_call` and `tool_result` events.
 
 | file | contents |
 |---|---|
-| `persona.py` | the persona format and its loader |
-| `persona_user.py` | `PersonaUser` and the persona model's prompts |
-| `runner.py` | `run_persona`, the evaluation's agent limits and model settings |
-| `checks.py` | the programmatic checks |
-| `judge.py` | the judge's prompt and the verdict parser |
-| `evaluate.py` | running many personas, the table, the points rule |
-| `record.py` | `ConversationRecord`, the saved form of a conversation |
+| `persona.rb` | the persona format and its loader |
+| `persona_user.rb` | `PersonaUser` and the persona model's prompts |
+| `runner.rb` | `run_persona`, the evaluation's agent limits and model settings |
+| `checks.rb` | the programmatic checks |
+| `judge.rb` | the judge's prompt and the verdict parser |
+| `evaluate.rb` | running many personas, the table, the points rule |
+| `record.rb` | `ConversationRecord`, the saved form of a conversation |
+
+## A note on scope
+
+This simulation module is part of a personal Ruby study port. It is
+provided for educational use, not as official grading code, and comes with
+no warranty. See the repository `README.md` and `LICENSE`.
